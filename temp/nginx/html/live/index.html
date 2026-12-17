@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VARS Event Viewer</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #161c23; --line: #263039; --text: #d6dde4; --muted: #7d8b98;
+    --created: #4cc38a; --updated: #e0b44c; --deleted: #e5675f; --reload: #6aa8f0; --sync: #4fc1c9; --sys: #8a7cf0;
+    --src-annosaurus: #e8935a; --src-oni: #e27fbd;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 18px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .dot.open { background: var(--created); box-shadow: 0 0 6px var(--created); }
+  .dot.connecting { background: var(--updated); }
+  .dot.error { background: var(--deleted); }
+  main { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: calc(100vh - 51px); }
+  aside { border-right: 1px solid var(--line); padding: 16px; overflow-y: auto; }
+  aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 8px; }
+  aside h2:first-child { margin-top: 0; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], input[type=password], input[type=url] {
+    width: 100%; padding: 7px 9px; background: var(--panel); color: var(--text);
+    border: 1px solid var(--line); border-radius: 6px; font: inherit;
+  }
+  input:focus { outline: none; border-color: var(--reload); }
+  button {
+    padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel);
+    color: var(--text); font: inherit; cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: #2563c9; border-color: #2563c9; color: #fff; width: 100%; margin-top: 14px; }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  .steps { list-style: none; padding: 0; margin: 0; font-size: 13px; }
+  .steps li { padding: 4px 0; color: var(--muted); display: flex; gap: 8px; }
+  .steps li::before { content: "○"; width: 12px; }
+  .steps li.ok { color: var(--text); } .steps li.ok::before { content: "✓"; color: var(--created); }
+  .steps li.fail { color: var(--deleted); } .steps li.fail::before { content: "✗"; }
+  .steps li.busy::before { content: "…"; color: var(--updated); }
+  .steps li.skip { opacity: .45; } .steps li.skip::before { content: "–"; }
+  .filters label { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; margin: 6px 0; }
+  .count { margin-left: auto; font-family: var(--mono); color: var(--muted); }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; }
+  .log-wrap { display: flex; flex-direction: column; min-width: 0; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); align-items: center; }
+  .toolbar input { max-width: 320px; min-width: 120px; flex: 1 1 160px; }
+  .toolbar .spacer { flex: 1; }
+  #log { flex: 1; overflow-y: auto; font-family: var(--mono); font-size: 12.5px; }
+  .row { display: grid; grid-template-columns: 72px 92px 64px minmax(0, 1fr); gap: 12px; padding: 6px 16px; border-bottom: 1px solid #1b232b; }
+  .row:hover { background: #141a20; }
+  .row .t { color: var(--muted); }
+  .row .ev { font-weight: 600; }
+  .row .body { word-break: break-all; }
+  .row .k { color: var(--muted); }
+  .src { justify-self: start; align-self: start; padding: 0 6px; border-radius: 4px; border: 1px solid currentColor; font-size: 11.5px; line-height: 18px; }
+  .src.annosaurus { color: var(--src-annosaurus); } .src.oni { color: var(--src-oni); } .src.page { color: var(--muted); border-style: dashed; }
+  .ev.created { color: var(--created); } .ev.updated { color: var(--updated); }
+  .ev.deleted { color: var(--deleted); } .ev.reload { color: var(--reload); } .ev.system { color: var(--sys); }
+  .ev.sync { color: var(--sync); }
+  .empty { color: var(--muted); padding: 40px; text-align: center; font-family: system-ui, sans-serif; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  main.detail-open { grid-template-columns: 300px minmax(0, 1fr) clamp(320px, 38vw, 560px); }
+  .row.clickable { cursor: pointer; }
+  .row.selected { background: #1a2632; box-shadow: inset 3px 0 0 var(--reload); }
+  #detail { display: none; border-left: 1px solid var(--line); flex-direction: column; min-width: 0; }
+  main.detail-open #detail { display: flex; }
+  .detail-head { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  .detail-head h2 { font-size: 14px; margin: 0; flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; gap: 8px; align-items: center; }
+  .detail-body { flex: 1; overflow: auto; padding: 12px 16px; }
+  .detail-meta { font-size: 12px; color: var(--muted); margin-bottom: 10px; word-break: break-all; }
+  .detail-meta a { color: var(--reload); }
+  .detail-body pre { margin: 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  .detail-msg { color: var(--muted); font-size: 13px; }
+  .detail-msg.err { color: var(--deleted); }
+  .uuid-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 14px; }
+  .uuid-list button { text-align: left; font-family: var(--mono); font-size: 12px; padding: 4px 8px; }
+  .uuid-list button.active { border-color: var(--reload); }
+  .detail-body h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 14px 0 6px; }
+  .detail-body h3:first-child { margin-top: 0; }
+  .j-key { color: #8fb8e8; } .j-str { color: #a5d6a7; } .j-num { color: #f0b37e; } .j-bool { color: #c792ea; } .j-null { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>VARS Event Viewer</h1>
+  <span class="status" id="status-annosaurus"><span class="dot"></span><span class="txt">annosaurus: disconnected</span></span>
+  <span class="status" id="status-oni"><span class="dot"></span><span class="txt">oni: disconnected</span></span>
+</header>
+<main>
+  <aside>
+    <h2>Connect</h2>
+    <form id="loginForm" autocomplete="on">
+      <label for="razielUrl">Raziel URL</label>
+      <input id="razielUrl" type="url" value="https://m3.shore.mbari.org/config" required>
+      <label for="username">Username</label>
+      <input id="username" type="text" autocomplete="username" required>
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <label>Streams</label>
+      <div class="filters">
+        <label><input type="checkbox" id="use-annosaurus" checked><span class="swatch" style="background:var(--src-annosaurus)"></span>annosaurus</label>
+        <label><input type="checkbox" id="use-oni" checked><span class="swatch" style="background:var(--src-oni)"></span>oni</label>
+      </div>
+      <button id="connectBtn" class="primary" type="submit">Connect</button>
+    </form>
+    <p class="note">Credentials are sent only to Raziel and are not stored.</p>
+
+    <h2>Auth chain</h2>
+    <ul class="steps" id="steps">
+      <li data-step="raziel">Raziel login (basic auth)</li>
+      <li data-step="endpoints">Find services + API keys</li>
+      <li data-step="annosaurus-auth">annosaurus: exchange key for JWT</li>
+      <li data-step="annosaurus-sse">annosaurus: open /events</li>
+      <li data-step="oni-auth">oni: exchange key for JWT</li>
+      <li data-step="oni-sse">oni: open /events</li>
+    </ul>
+
+    <h2>Sources</h2>
+    <div class="filters" id="sourceFilters"></div>
+
+    <h2>Events</h2>
+    <div class="filters" id="filters"></div>
+  </aside>
+
+  <section class="log-wrap">
+    <div class="toolbar">
+      <input id="search" type="text" placeholder="Filter text (uuid, id, concept, type…)">
+      <span class="spacer"></span>
+      <button id="pauseBtn" type="button">Pause</button>
+      <button id="clearBtn" type="button">Clear</button>
+      <button id="disconnectBtn" type="button">Disconnect</button>
+    </div>
+    <div id="log"><div class="empty" id="empty">Connect to start streaming events.</div></div>
+  </section>
+
+  <section id="detail">
+    <div class="detail-head">
+      <h2 id="detailTitle">Details</h2>
+      <button id="copyBtn" type="button">Copy</button>
+      <button id="closeDetailBtn" type="button" title="Close">✕</button>
+    </div>
+    <div class="detail-body" id="detailBody"></div>
+  </section>
+</main>
+
+<script>
+const EVENT_TYPES = [
+  { name: "created", color: "var(--created)" },
+  { name: "updated", color: "var(--updated)" },
+  { name: "deleted", color: "var(--deleted)" },
+  { name: "reload",  color: "var(--reload)" },
+  { name: "sync",    color: "var(--sync)" },
+  { name: "system",  color: "var(--sys)" },
+];
+// The services whose /events streams this page can follow. `name` is the service's endpoint name in Raziel.
+// Both follow the shared SSE spec (oni/docs/specs/SSE-Shared.md); only dataType and the id fields differ.
+const SOURCES = [
+  { name: "annosaurus", color: "var(--src-annosaurus)" },
+  { name: "oni",        color: "var(--src-oni)" },
+];
+// Named events both services send. `: ping` heartbeats are comments, which EventSource never surfaces.
+const STREAM_EVENTS = ["sync", "created", "updated", "deleted", "reload"];
+const MAX_ROWS = 2000;
+
+const $ = id => document.getElementById(id);
+const counts = Object.fromEntries(EVENT_TYPES.map(e => [e.name, 0]));
+const visible = Object.fromEntries(EVENT_TYPES.map(e => [e.name, true]));
+const sourceCounts = Object.fromEntries(SOURCES.map(s => [s.name, 0]));
+const sourceVisible = Object.fromEntries(SOURCES.map(s => [s.name, true]));
+// Per service, set after a successful connect: used to look up the records that events refer to
+const conns = Object.fromEntries(SOURCES.map(s => [s.name, { url: null, token: null, source: null }]));
+let paused = false;
+let pending = [];
+let detailJson = null;
+let lookupSeq = 0;
+
+// annosaurus: GET-by-uuid path for each CrudMessage dataType
+const ANNO_PATHS = {
+  Observation: "observations",
+  Association: "associations",
+  ImagedMoment: "imagedmoments",
+  ImageReference: "imagereferences",
+  AncillaryData: "ancillarydata",
+  VideoReferenceInfo: "videoreferences",
+};
+// oni: GET-by-id path for each dataType's recordId. ConceptMetadata has no route of its own; its owning concept
+// (conceptId) is looked up instead.
+const ONI_PATHS = {
+  Concept: "concept/id",
+  ConceptName: "names/id",          // returns the concept that owns the name
+  Media: "media",
+  LinkRealization: "linkrealizations",
+  LinkTemplate: "linktemplates",
+  Reference: "references",
+  History: "history",
+};
+
+// ---------- UI helpers ----------
+function setStatus(service, state, text) {
+  const el = $("status-" + service);
+  el.querySelector(".dot").className = "dot " + state;
+  el.querySelector(".txt").textContent = `${service}: ${text}`;
+}
+
+function setStep(name, state) {
+  const li = document.querySelector(`#steps li[data-step="${name}"]`);
+  li.className = state || "";
+}
+
+function resetSteps() {
+  document.querySelectorAll("#steps li").forEach(li => li.className = "");
+}
+
+function renderCheckboxes(containerId, items, flags, countsOf, idPrefix, onChange) {
+  $(containerId).innerHTML = "";
+  for (const e of items) {
+    const label = document.createElement("label");
+    label.innerHTML =
+      `<input type="checkbox" ${flags[e.name] ? "checked" : ""}>` +
+      `<span class="swatch" style="background:${e.color}"></span>${e.name}` +
+      `<span class="count" id="${idPrefix}${e.name}">${countsOf[e.name]}</span>`;
+    label.querySelector("input").addEventListener("change", ev => {
+      flags[e.name] = ev.target.checked;
+      onChange();
+    });
+    $(containerId).appendChild(label);
+  }
+}
+
+function renderFilters() {
+  renderCheckboxes("filters", EVENT_TYPES, visible, counts, "count-", applyFilters);
+  renderCheckboxes("sourceFilters", SOURCES, sourceVisible, sourceCounts, "srccount-", applyFilters);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+// `sync` and `reload` carry `{}` when they mean "refresh everything"
+function isEmptyObject(data) {
+  try {
+    const obj = JSON.parse(data);
+    return obj && typeof obj === "object" && !Array.isArray(obj) && Object.keys(obj).length === 0;
+  } catch (_) { return false; }
+}
+
+// Show JSON payloads as key=value pairs; fall back to raw text
+function formatBody(type, data) {
+  if (isEmptyObject(data)) {
+    if (type === "sync") return `<span class="k">connected; refresh everything shown</span>`;
+    if (type === "reload") return `<span class="k">reload everything (events were lost, NATS resubscribed, or the cache was cleared)</span>`;
+  }
+  try {
+    const obj = JSON.parse(data);
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+      return Object.entries(obj).map(([k, v]) => {
+        const val = Array.isArray(v) ? `[${v.length}] ${v.slice(0, 5).join(", ")}${v.length > 5 ? ", …" : ""}` : v;
+        return `<span class="k">${escapeHtml(k)}=</span>${escapeHtml(val)}`;
+      }).join("  ");
+    }
+  } catch (_) { /* not JSON */ }
+  return escapeHtml(data);
+}
+
+// `source` is a service name, or "page" for messages from this page that concern no one service
+function addRow(source, type, data) {
+  counts[type] = (counts[type] || 0) + 1;
+  const c = $("count-" + type);
+  if (c) c.textContent = counts[type];
+  if (source in sourceCounts) {
+    sourceCounts[source]++;
+    const sc = $("srccount-" + source);
+    if (sc) sc.textContent = sourceCounts[source];
+  }
+
+  const row = document.createElement("div");
+  row.className = "row";
+  row.dataset.type = type;
+  row.dataset.source = source;
+  row.dataset.text = (source + " " + data).toLowerCase();
+  // created/updated/deleted name one record; a scoped reload names a bulk change. Nothing to look up otherwise.
+  if (type !== "system" && type !== "sync" && !isEmptyObject(data)) {
+    try {
+      row._msg = JSON.parse(data);
+      row.classList.add("clickable");
+      row.title = "Click to look up in " + source;
+    } catch (_) { /* not JSON, not clickable */ }
+  }
+  const t = new Date().toLocaleTimeString([], { hour12: false });
+  row.innerHTML =
+    `<span class="t">${t}</span><span class="src ${source}">${escapeHtml(source)}</span>` +
+    `<span class="ev ${type}">${type}</span><span class="body">${formatBody(type, data)}</span>`;
+
+  if (paused) { pending.push(row); return; }
+  insertRow(row);
+}
+
+function insertRow(row) {
+  $("empty")?.remove();
+  row.style.display = matches(row) ? "" : "none";
+  $("log").prepend(row);
+  while ($("log").children.length > MAX_ROWS) $("log").lastElementChild.remove();
+}
+
+function matches(row) {
+  const q = $("search").value.trim().toLowerCase();
+  const src = row.dataset.source;
+  return visible[row.dataset.type] && (sourceVisible[src] ?? true) && (!q || row.dataset.text.includes(q));
+}
+
+function applyFilters() {
+  for (const row of $("log").querySelectorAll(".row")) row.style.display = matches(row) ? "" : "none";
+}
+
+function system(source, msg) { addRow(source, "system", msg); }
+
+// ---------- Auth chain ----------
+async function readJson(resp, what) {
+  const text = await resp.text();
+  if (!resp.ok) throw new Error(`${what} failed: HTTP ${resp.status} ${text.slice(0, 200)}`);
+  try { return JSON.parse(text); } catch { throw new Error(`${what} returned non-JSON: ${text.slice(0, 200)}`); }
+}
+
+const tokenOf = j => j.access_token ?? j.accessToken;
+
+async function connect(razielUrl, username, password, services) {
+  razielUrl = razielUrl.replace(/\/+$/, "");
+  resetSteps();
+  for (const s of SOURCES) {
+    if (!services.includes(s.name)) { setStep(`${s.name}-auth`, "skip"); setStep(`${s.name}-sse`, "skip"); }
+  }
+
+  // 1. Raziel: basic auth -> raziel JWT
+  setStep("raziel", "busy");
+  const razielAuth = await readJson(await fetch(`${razielUrl}/auth`, {
+    method: "POST",
+    headers: { Authorization: "Basic " + btoa(`${username}:${password}`) },
+  }), "Raziel login");
+  const razielToken = tokenOf(razielAuth);
+  if (!razielToken) throw new Error("Raziel login returned no token");
+  setStep("raziel", "ok");
+
+  // 2. Raziel: with a valid JWT, /endpoints includes each service's API key (secret)
+  setStep("endpoints", "busy");
+  const endpoints = await readJson(await fetch(`${razielUrl}/endpoints`, {
+    headers: { Authorization: "Bearer " + razielToken },
+  }), "Endpoint lookup");
+  setStep("endpoints", "ok");
+
+  // 3–4. Each service on its own: one failing doesn't stop the other
+  await Promise.all(services.map(name => connectService(name, endpoints).catch(err => {
+    document.querySelectorAll(`#steps li[data-step^="${name}-"].busy`).forEach(li => li.className = "fail");
+    setStatus(name, "error", "failed");
+    system(name, err.message);
+  })));
+}
+
+async function connectService(name, endpoints) {
+  setStep(`${name}-auth`, "busy");
+  setStatus(name, "connecting", "authenticating…");
+  const endpoint = endpoints.find(e => e.name === name);
+  if (!endpoint) throw new Error(`Raziel has no '${name}' endpoint`);
+  if (!endpoint.secret) throw new Error(`Raziel did not return a ${name} API key (is the user authorized?)`);
+  const url = endpoint.url.replace(/\/+$/, "");
+
+  // 3. The service: API key -> its own JWT (both use `Authorization: APIKEY <key>` on POST /auth)
+  const auth = await readJson(await fetch(`${url}/auth`, {
+    method: "POST",
+    headers: { Authorization: "APIKEY " + endpoint.secret },
+  }), `${name} auth`);
+  const token = tokenOf(auth);
+  if (!token) throw new Error(`${name} auth returned no token`);
+  setStep(`${name}-auth`, "ok");
+  conns[name].url = url;
+  conns[name].token = token;
+
+  // 4. EventSource can't set headers, so both services accept the JWT as ?token=
+  setStep(`${name}-sse`, "busy");
+  openStream(name, `${url}/events?token=${encodeURIComponent(token)}`, url);
+}
+
+function openStream(name, url, displayUrl) {
+  closeStream(name);
+  setStatus(name, "connecting", "connecting…");
+  const source = new EventSource(url);
+  conns[name].source = source;
+
+  source.onopen = () => {
+    setStep(`${name}-sse`, "ok");
+    setStatus(name, "open", "streaming");
+    $("status-" + name).title = displayUrl + "/events";
+    system(name, "Stream opened");
+  };
+
+  source.onerror = () => {
+    // CONNECTING = the browser is retrying on its own (every 3 s, per the server's `retry:`), e.g. after the server
+    // dropped this client for falling behind; the new stream starts with `sync`. CLOSED = it gave up: a 401 once the
+    // token expires (JWTs last a day), or a 404 if SSE is disabled on that service.
+    if (source.readyState === EventSource.CLOSED) {
+      setStep(`${name}-sse`, "fail");
+      setStatus(name, "error", "closed; reconnect for a new token");
+      system(name, "Stream closed by server or rejected (expired token?)");
+    } else {
+      setStatus(name, "connecting", "connection lost, retrying…");
+      system(name, "Connection lost; browser is retrying");
+    }
+  };
+
+  for (const ev of STREAM_EVENTS) {
+    source.addEventListener(ev, e => addRow(name, ev, e.data));
+  }
+  // Events without an `event:` field arrive here. Neither service sends any; shown in case that changes.
+  source.onmessage = e => addRow(name, "system", e.data);
+}
+
+function closeStream(name) {
+  const c = conns[name];
+  if (c.source) { c.source.close(); c.source = null; }
+}
+
+// ---------- Detail panel ----------
+const field = (m, camel, snake) => m[camel] ?? m[snake];
+
+function syntaxHighlight(obj) {
+  const json = escapeHtml(JSON.stringify(obj, null, 2));
+  return json.replace(
+    /(&quot;(?:\\.|[^\\&]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false)\b|\bnull\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+    (m, str, colon, bool) => {
+      if (str) return colon ? `<span class="j-key">${str}</span>${colon}` : `<span class="j-str">${str}</span>`;
+      if (bool) return `<span class="j-bool">${m}</span>`;
+      if (m === "null") return `<span class="j-null">${m}</span>`;
+      return `<span class="j-num">${m}</span>`;
+    });
+}
+
+// Opens the panel with optional context HTML (the message, lookup buttons) above a result area that lookups fill
+function openDetail(service, title, contextHtml, json) {
+  document.querySelector("main").classList.add("detail-open");
+  $("detailTitle").innerHTML = `<span class="src ${service}">${escapeHtml(service)}</span>${escapeHtml(title)}`;
+  $("detailBody").innerHTML = (contextHtml || "") + `<div id="detailResult"></div>`;
+  detailJson = json ?? null;
+  lookupSeq++;
+}
+
+function closeDetail() {
+  document.querySelector("main").classList.remove("detail-open");
+  document.querySelectorAll(".row.selected").forEach(r => r.classList.remove("selected"));
+  detailJson = null;
+  lookupSeq++;
+}
+
+// Buttons that each GET one record into the result area; the first is loaded straight away
+function addLookupButtons(service, heading, items) {
+  if (!items.length) return;
+  $("detailResult").insertAdjacentHTML("beforebegin", `<h3>${escapeHtml(heading)}</h3><div class="uuid-list"></div>`);
+  const list = $("detailBody").querySelector(".uuid-list");
+  const buttons = items.map(item => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = item.label;
+    b.addEventListener("click", () => {
+      buttons.forEach(x => x.classList.toggle("active", x === b));
+      fetchInto(service, item.path, item.notFound);
+    });
+    list.appendChild(b);
+    return b;
+  });
+  buttons[0].click();
+}
+
+function selectRow(row) {
+  document.querySelectorAll(".row.selected").forEach(r => r.classList.remove("selected"));
+  row.classList.add("selected");
+  if (row.dataset.source === "oni") showOni(row._msg, row.dataset.type);
+  else showAnnosaurus(row._msg, row.dataset.type);
+}
+
+const NOT_FOUND_DELETED = "Not found. That's expected: this event reported the record as deleted.";
+const NOT_FOUND_LATER = "Not found (it may have been deleted since).";
+
+// annosaurus: a CrudMessage names one record by uuid; a reload (BulkCrudMessage) describes many records
+function showAnnosaurus(msg, type) {
+  const dataType = field(msg, "dataType", "data_type");
+  const path = ANNO_PATHS[dataType];
+  if (msg.uuid) {
+    openDetail("annosaurus", `${dataType} ${msg.uuid}`, "", msg);
+    if (!path) { $("detailResult").innerHTML = unknownType(dataType); return; }
+    fetchInto("annosaurus", `${path}/${msg.uuid}`, type === "deleted" ? NOT_FOUND_DELETED : NOT_FOUND_LATER);
+    return;
+  }
+  const uuids = msg.uuids || [];
+  openDetail("annosaurus", `Bulk ${msg.action} · ${dataType}`, `<h3>Message</h3><pre>${syntaxHighlight(msg)}</pre>`, msg);
+  if (uuids.length && path) {
+    addLookupButtons("annosaurus", `Affected ${dataType}s (${uuids.length})`,
+      uuids.map(u => ({ label: u, path: `${path}/${u}`, notFound: NOT_FOUND_LATER })));
+  } else {
+    $("detailResult").innerHTML = `<p class="detail-msg">This message has no record UUIDs to look up; clients should reload the affected data.</p>`;
+  }
+}
+
+// oni: an event names a record by recordId and its owning concept by conceptId (absent for Reference). A reload
+// carries only action and dataType: clients reload every record of that type they show.
+function showOni(msg, type) {
+  const { dataType, recordId, conceptId } = msg;
+  const context = `<h3>Message</h3><pre>${syntaxHighlight(msg)}</pre>`;
+  if (type === "reload") {
+    openDetail("oni", `Reload · ${dataType ?? "everything"}`, context, msg);
+    $("detailResult").innerHTML = `<p class="detail-msg">A bulk change: clients reload every ${escapeHtml(dataType)} they show. There is no one record to look up.</p>`;
+    return;
+  }
+  openDetail("oni", `${dataType} ${recordId ?? ""}`, context, msg);
+  const deleted = type === "deleted";
+  const items = [];
+  const path = ONI_PATHS[dataType];
+  if (recordId != null && path) {
+    items.push({ label: `${dataType} ${recordId}`, path: `${path}/${recordId}`, notFound: deleted ? NOT_FOUND_DELETED : NOT_FOUND_LATER });
+  }
+  // For a Concept event the record is the concept, so its owner adds nothing
+  if (conceptId != null && !(dataType === "Concept" && String(conceptId) === String(recordId))) {
+    items.push({
+      label: `Owning concept ${conceptId}`,
+      path: `concept/id/${conceptId}`,
+      notFound: "Not found. The concept may have been deleted, e.g. with its branch.",
+    });
+  }
+  if (items.length) addLookupButtons("oni", "Look up", items);
+  else $("detailResult").innerHTML = path ? `<p class="detail-msg">This event names no record to look up.</p>` : unknownType(dataType);
+}
+
+function unknownType(dataType) {
+  return `<p class="detail-msg err">Don't know how to look up dataType "${escapeHtml(dataType)}".</p>`;
+}
+
+async function fetchInto(service, relPath, notFoundText) {
+  const out = $("detailResult");
+  const seq = ++lookupSeq;
+  const conn = conns[service];
+  if (!conn.url) {
+    out.innerHTML = `<p class="detail-msg err">Not connected to ${escapeHtml(service)}.</p>`;
+    return;
+  }
+  const url = `${conn.url}/${relPath}`;
+  const meta = `<div class="detail-meta">GET <a href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(url)}</a></div>`;
+  out.innerHTML = meta + `<p class="detail-msg">Loading…</p>`;
+  try {
+    const resp = await fetch(url, { headers: { Authorization: "Bearer " + conn.token, Accept: "application/json" } });
+    const text = await resp.text();
+    if (seq !== lookupSeq) return; // user clicked something else meanwhile
+    if (resp.status === 404) {
+      out.innerHTML = meta + `<p class="detail-msg">${escapeHtml(notFoundText)}</p>`;
+      return;
+    }
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} ${text.slice(0, 300)}`);
+    detailJson = JSON.parse(text);
+    out.innerHTML = meta + `<pre>${syntaxHighlight(detailJson)}</pre>`;
+  } catch (err) {
+    if (seq !== lookupSeq) return;
+    out.innerHTML = meta + `<p class="detail-msg err">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+// ---------- Wiring ----------
+$("log").addEventListener("click", ev => {
+  const row = ev.target.closest(".row.clickable");
+  if (row) selectRow(row);
+});
+
+$("closeDetailBtn").addEventListener("click", closeDetail);
+document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeDetail(); });
+
+$("copyBtn").addEventListener("click", async () => {
+  if (!detailJson) return;
+  await navigator.clipboard.writeText(JSON.stringify(detailJson, null, 2));
+  $("copyBtn").textContent = "Copied";
+  setTimeout(() => $("copyBtn").textContent = "Copy", 1200);
+});
+
+$("loginForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const services = SOURCES.map(s => s.name).filter(name => $("use-" + name).checked);
+  if (!services.length) { system("page", "Pick at least one stream"); return; }
+  const btn = $("connectBtn");
+  btn.disabled = true;
+  for (const s of SOURCES) {
+    closeStream(s.name);
+    setStatus(s.name, services.includes(s.name) ? "connecting" : "", services.includes(s.name) ? "waiting for Raziel…" : "not selected");
+  }
+  try {
+    await connect($("razielUrl").value, $("username").value, $("password").value, services);
+  } catch (err) {
+    // Raziel failed, so no service was reached
+    document.querySelectorAll("#steps li.busy").forEach(li => li.className = "fail");
+    services.forEach(name => setStatus(name, "error", "failed"));
+    system("page", err.message);
+  } finally {
+    $("password").value = "";
+    btn.disabled = false;
+  }
+});
+
+$("disconnectBtn").addEventListener("click", () => {
+  for (const s of SOURCES) {
+    closeStream(s.name);
+    setStatus(s.name, "", "disconnected");
+  }
+  resetSteps();
+  system("page", "Disconnected");
+});
+
+$("pauseBtn").addEventListener("click", () => {
+  paused = !paused;
+  $("pauseBtn").textContent = paused ? `Resume` : "Pause";
+  if (!paused) { pending.forEach(insertRow); pending = []; }
+});
+
+$("clearBtn").addEventListener("click", () => {
+  $("log").innerHTML = "";
+  pending = [];
+  for (const k in counts) counts[k] = 0;
+  for (const k in sourceCounts) sourceCounts[k] = 0;
+  renderFilters();
+});
+
+$("search").addEventListener("input", applyFilters);
+
+renderFilters();
+</script>
+</body>
+</html>
